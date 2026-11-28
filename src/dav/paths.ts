@@ -7,6 +7,7 @@
 //   /dav/calendars/<user>/<collection>/<obj>  calendar object resource
 //   /dav/addressbooks/<user>/                 address-book home (same shape below it)
 
+import { encodeSegment } from "@krugerm/dav";
 import type { CollectionKind } from "../store/collections";
 
 export const DAV_ROOT = "/dav/";
@@ -54,13 +55,7 @@ export function parsePath(pathname: string): Address | null {
   return trailing ? null : { kind: "object", area, user, collection, object };
 }
 
-/**
- * Percent-encode a path segment, leaving the characters RFC 3986 allows in a
- * segment (pchar) as they are, so a client that PUT "abc@host.ics" sees the
- * same name back in every href.
- */
-const enc = (s: string) =>
-  encodeURIComponent(s).replace(/%(40|3A|2B|21|24|26|27|28|29|2A|2C|3B|3D)/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+const enc = encodeSegment;
 
 export const href = {
   root: () => DAV_ROOT,

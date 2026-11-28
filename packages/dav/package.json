@@ -1,0 +1,14 @@
+{
+  "name": "@krugerm/dav",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WebDAV helpers shared by caldav-cloudflare and nextcloud-cloudflare: namespace-aware XML, multistatus building, href handling",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.11.2"
+  }
+}

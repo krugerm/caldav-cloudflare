@@ -21,6 +21,8 @@
   "include": [
     "src/**/*.ts",
     "test/**/*.ts",
+    "packages/*/src/**/*.ts",
+    "packages/*/test/**/*.ts",
     "worker-configuration.d.ts"
   ]
 }

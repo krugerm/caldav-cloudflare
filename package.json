@@ -5,6 +5,9 @@
   "description": "CalDAV server for calendars and tasks on Cloudflare Workers, D1, R2 and Queues",
   "license": "MIT",
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "wrangler d1 migrations apply caldav --local && wrangler dev",
     "deploy": "bash scripts/deploy.sh",
@@ -14,6 +17,7 @@
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
+    "@krugerm/dav": "*",
     "fast-xml-parser": "^5.11.2",
     "ical.js": "^2.2.1"
   },
