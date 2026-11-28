@@ -11,12 +11,20 @@ import {
   deleteCollectionStatements,
   getCollection,
   listCollections,
+  type CollectionComponent,
+  type CollectionKind,
   type ComponentType,
 } from "../store/collections";
+import { ensureAddressBook } from "../store/provision";
+import { cardDavReady } from "../store/schema";
 import { createUser, deleteUser, getUser, issueAppPassword, listAppPasswords, listUsers, revokeAppPassword, USERNAME_RE, type UserRow } from "../store/users";
 import { nowSeconds } from "../util/time";
 
 const ACTOR = "admin";
+
+/** Shown by the admin page (with the command in <code>) and returned by the API when address books are requested before migration 0002. */
+export const MIGRATION_COMMAND = "npx wrangler d1 migrations apply caldav --remote";
+export const MIGRATION_PENDING = `Database migration 0002 hasn't been applied. Run ${MIGRATION_COMMAND}.`;
 
 export class AdminError extends Error {
   constructor(
@@ -51,8 +59,9 @@ export interface PasswordView {
 
 export interface CollectionView {
   slug: string;
+  kind: CollectionKind;
   displayname: string | null;
-  components: ComponentType[];
+  components: CollectionComponent[];
   color: string | null;
   objects: number;
   bytes: number;
@@ -67,6 +76,7 @@ export interface UserView {
 }
 
 export async function describeUser(env: AppEnv, user: UserRow): Promise<UserView> {
+  if (user.addressbook_provisioned === 0) await ensureAddressBook(env, user.id);
   const [passwords, collections, counts] = await Promise.all([
     listAppPasswords(env.DB, user.id),
     listCollections(env.DB, user.id),
@@ -92,6 +102,7 @@ export async function describeUser(env: AppEnv, user: UserRow): Promise<UserView
     })),
     collections: collections.map((c) => ({
       slug: c.slug,
+      kind: c.kind,
       displayname: c.displayname,
       components: componentsOf(c),
       color: c.color,
@@ -157,17 +168,27 @@ export async function revokePassword(env: AppEnv, username: string, id: string):
 export interface NewCollection {
   slug: string;
   displayname?: string;
+  /** Calendar components; ignored for address books. */
   components?: string[];
   color?: string;
+  /** Defaults to "calendar". */
+  kind?: CollectionKind;
 }
 
 export async function createCollection(env: AppEnv, username: string, input: NewCollection): Promise<CollectionView> {
   const user = await requireUser(env, username);
   const slug = (input.slug ?? "").trim();
   if (!isValidName(slug) || slug.length > 64) throw new AdminError(400, "invalid collection slug");
-  const components = [...new Set((input.components ?? ["VEVENT"]).map((c) => c.toUpperCase()))];
-  if (components.length === 0 || !components.every((c): c is ComponentType => (COMPONENT_TYPES as readonly string[]).includes(c))) {
-    throw new AdminError(400, `components must be a non-empty subset of ${COMPONENT_TYPES.join(", ")}`);
+  const kind = input.kind ?? "calendar";
+  if (kind !== "calendar" && kind !== "addressbook") throw new AdminError(400, 'kind must be "calendar" or "addressbook"');
+  if (kind === "addressbook" && !cardDavReady()) throw new AdminError(503, MIGRATION_PENDING);
+  let components: CollectionComponent[] = ["VCARD"];
+  if (kind === "calendar") {
+    const requested = [...new Set((input.components ?? ["VEVENT"]).map((c) => c.toUpperCase()))];
+    if (requested.length === 0 || !requested.every((c): c is ComponentType => (COMPONENT_TYPES as readonly string[]).includes(c))) {
+      throw new AdminError(400, `components must be a non-empty subset of ${COMPONENT_TYPES.join(", ")}`);
+    }
+    components = requested as ComponentType[];
   }
   if (await getCollection(env.DB, user.id, slug)) throw new AdminError(409, `collection ${slug} already exists`);
   try {
@@ -177,9 +198,10 @@ export async function createCollection(env: AppEnv, username: string, input: New
         env.DB,
         user.id,
         slug,
-        components as ComponentType[],
+        components,
         { displayname: input.displayname?.trim() || null, color: input.color?.trim() || null },
         { actor: ACTOR, at: nowSeconds() },
+        kind,
       ),
     );
   } catch (e) {

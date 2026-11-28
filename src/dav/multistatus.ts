@@ -1,6 +1,7 @@
 import { getProp, type PropResult, type PropValue } from "./props";
 import type { DavContext, Resource } from "./context";
-import { NS, d, parseClark, type XNode } from "./xml";
+import { xmlResponse } from "../http/response";
+import { NS, XML_DECLARATION, d, declarations, namespacePrefixes, parseClark, writeElement, type XNode } from "./xml";
 
 const STATUS_TEXT: Record<number, string> = {
   200: "OK",
@@ -44,3 +45,65 @@ export async function propResponse(ctx: DavContext, href: string, r: Resource, k
 export const statusResponse = (href: string, code: number) => d("response", [d("href", href), d("status", statusLine(code))]);
 
 export const multistatus = (responses: XNode[], extra: XNode[] = []) => ({ ns: NS.DAV, name: "multistatus", children: [...responses, ...extra] });
+
+/** Text is handed to the stream in pieces of about this many characters. */
+const STREAM_PIECE = 64 * 1024;
+
+/**
+ * A 207 multistatus of `head`, then `parts`, then `tail`, written as the
+ * client reads it: the stream is pull-based, so a slow client holds back the
+ * producer and no output queues up in memory (D-025). The bytes equal
+ * `serialize(multistatus([...head, ...parts], tail))` as long as every
+ * namespace appears in the head, the parts up to and including the first one
+ * with a propstat, or the tail. A namespace first used later is declared on
+ * the element that uses it.
+ *
+ * The parts up to the first one with a propstat are produced before the
+ * response exists, so an error there is an ordinary HTTP error. A later error
+ * can only abort the stream.
+ */
+export async function streamMultistatus(head: XNode[], parts: AsyncIterable<XNode>, tail: XNode[] = []): Promise<Response> {
+  const it = parts[Symbol.asyncIterator]();
+  // Status-only responses (404s) carry only DAV:, so hold them back until the first
+  // response with a propstat, which names every requested property's namespace.
+  const leading: XNode[] = [];
+  for (;;) {
+    const next = await it.next();
+    if (next.done) return xmlResponse(multistatus([...head, ...leading], tail));
+    leading.push(next.value);
+    if (next.value.children?.some((ch) => ch.ns === NS.DAV && ch.name === "propstat")) break;
+  }
+
+  const prefixes = namespacePrefixes(multistatus([...head, ...leading], tail));
+  const tag = `${prefixes.get(NS.DAV)}:multistatus`;
+  const encoder = new TextEncoder();
+  let pending: string | null = `${XML_DECLARATION}<${tag}${declarations(prefixes)}>${[...head, ...leading].map((n) => writeElement(n, prefixes)).join("")}`;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          let out = pending ?? "";
+          pending = null;
+          while (out.length < STREAM_PIECE) {
+            const next = await it.next();
+            if (next.done) {
+              controller.enqueue(encoder.encode(`${out}${tail.map((n) => writeElement(n, prefixes)).join("")}</${tag}>`));
+              controller.close();
+              return;
+            }
+            out += writeElement(next.value, prefixes);
+          }
+          controller.enqueue(encoder.encode(out));
+        } catch (e) {
+          console.error("multistatus: response stream failed after the status was sent", e);
+          controller.error(e);
+        }
+      },
+      async cancel() {
+        await it.return?.();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, { status: 207, headers: { "Content-Type": "application/xml; charset=utf-8" } });
+}

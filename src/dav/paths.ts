@@ -5,16 +5,24 @@
 //   /dav/calendars/<user>/                    calendar home
 //   /dav/calendars/<user>/<collection>/       calendar collection
 //   /dav/calendars/<user>/<collection>/<obj>  calendar object resource
+//   /dav/addressbooks/<user>/                 address-book home (same shape below it)
+
+import type { CollectionKind } from "../store/collections";
 
 export const DAV_ROOT = "/dav/";
+
+/** The two URL areas below /dav/; each holds one collection kind. */
+export type Area = "calendars" | "addressbooks";
+export const areaOf = (kind: CollectionKind): Area => (kind === "calendar" ? "calendars" : "addressbooks");
+export const kindOf = (area: Area): CollectionKind => (area === "calendars" ? "calendar" : "addressbook");
 
 export type Address =
   | { kind: "root" }
   | { kind: "principals" }
   | { kind: "principal"; user: string }
-  | { kind: "home"; user: string }
-  | { kind: "collection"; user: string; collection: string }
-  | { kind: "object"; user: string; collection: string; object: string };
+  | { kind: "home"; area: Area; user: string }
+  | { kind: "collection"; area: Area; user: string; collection: string }
+  | { kind: "object"; area: Area; user: string; collection: string; object: string };
 
 export class BadPath extends Error {}
 
@@ -40,10 +48,10 @@ export function parsePath(pathname: string): Address | null {
     if (user === undefined) return { kind: "principals" };
     return collection === undefined ? { kind: "principal", user } : null;
   }
-  if (area !== "calendars" || user === undefined) return null;
-  if (collection === undefined) return { kind: "home", user };
-  if (object === undefined) return { kind: "collection", user, collection };
-  return trailing ? null : { kind: "object", user, collection, object };
+  if ((area !== "calendars" && area !== "addressbooks") || user === undefined) return null;
+  if (collection === undefined) return { kind: "home", area, user };
+  if (object === undefined) return { kind: "collection", area, user, collection };
+  return trailing ? null : { kind: "object", area, user, collection, object };
 }
 
 /**
@@ -58,9 +66,10 @@ export const href = {
   root: () => DAV_ROOT,
   principals: () => `${DAV_ROOT}principals/`,
   principal: (user: string) => `${DAV_ROOT}principals/${enc(user)}/`,
-  home: (user: string) => `${DAV_ROOT}calendars/${enc(user)}/`,
-  collection: (user: string, slug: string) => `${DAV_ROOT}calendars/${enc(user)}/${enc(slug)}/`,
-  object: (user: string, slug: string, name: string) => `${DAV_ROOT}calendars/${enc(user)}/${enc(slug)}/${enc(name)}`,
+  home: (user: string, kind: CollectionKind) => `${DAV_ROOT}${areaOf(kind)}/${enc(user)}/`,
+  collection: (user: string, slug: string, kind: CollectionKind) => `${DAV_ROOT}${areaOf(kind)}/${enc(user)}/${enc(slug)}/`,
+  object: (user: string, slug: string, name: string, kind: CollectionKind) =>
+    `${DAV_ROOT}${areaOf(kind)}/${enc(user)}/${enc(slug)}/${enc(name)}`,
 };
 
 export function hrefOf(a: Address): string {
@@ -72,11 +81,11 @@ export function hrefOf(a: Address): string {
     case "principal":
       return href.principal(a.user);
     case "home":
-      return href.home(a.user);
+      return href.home(a.user, kindOf(a.area));
     case "collection":
-      return href.collection(a.user, a.collection);
+      return href.collection(a.user, a.collection, kindOf(a.area));
     case "object":
-      return href.object(a.user, a.collection, a.object);
+      return href.object(a.user, a.collection, a.object, kindOf(a.area));
   }
 }
 

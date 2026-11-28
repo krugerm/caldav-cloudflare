@@ -1,6 +1,7 @@
 import { authenticateAdmin } from "../auth/auth";
 import type { AppEnv } from "../env";
 import { HttpError } from "../http/errors";
+import type { CollectionKind } from "../store/collections";
 import { handleAdminApi } from "./api";
 import { overview, tokenPage } from "./html";
 import { AdminError, createCollection, createUserAccount, deleteCollection, deleteUserAccount, issuePassword, listAll, revokePassword } from "./service";
@@ -53,7 +54,13 @@ async function handleForm(request: Request, env: AppEnv, url: URL, segments: str
     return redirect();
   }
   if (sub === "collections" && id === undefined) {
-    await createCollection(env, user, { slug: text("slug"), displayname: text("displayname"), components: f.getAll("components").map(String) });
+    const kind = text("kind") as CollectionKind | "";
+    await createCollection(env, user, {
+      slug: text("slug"),
+      displayname: text("displayname"),
+      components: f.getAll("components").map(String),
+      ...(kind ? { kind } : {}),
+    });
     return redirect();
   }
   if (sub === "collections" && id !== undefined && action === "delete") {

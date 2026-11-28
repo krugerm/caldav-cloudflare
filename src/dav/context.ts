@@ -2,7 +2,7 @@ import type { Principal } from "../auth/auth";
 import type { AppEnv, Config } from "../env";
 import { publishChanges } from "../events/publish";
 import { loggedRevisions, runBatch } from "../store/batch";
-import type { CollectionRow } from "../store/collections";
+import type { CollectionKind, CollectionRow } from "../store/collections";
 import type { ObjectRow } from "../store/objects";
 
 /** Everything a DAV method handler needs. */
@@ -20,7 +20,8 @@ export type Resource =
   | { kind: "root" }
   | { kind: "principals" }
   | { kind: "principal"; user: string }
-  | { kind: "home"; user: string }
+  // `deadProps` is the stored JSON of the address-book home's dead properties, read at resolve time
+  | { kind: "home"; user: string; collKind: CollectionKind; deadProps?: string }
   | { kind: "collection"; user: string; coll: CollectionRow }
   | { kind: "object"; user: string; coll: CollectionRow; obj: ObjectRow };
 

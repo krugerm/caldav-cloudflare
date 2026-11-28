@@ -1,6 +1,10 @@
 import { changeStatements, guard, liveCollectionGuard, type ChangeInput } from "./batch";
+import { cardDavReady } from "./schema";
+
+export type CollectionKind = "calendar" | "addressbook";
 
 export interface CollectionRow {
+  kind: CollectionKind;
   id: number;
   user_id: number;
   slug: string;
@@ -33,20 +37,29 @@ export type ComponentType = (typeof COMPONENT_TYPES)[number];
 export const componentsOf = (c: CollectionRow) => c.components.split(",") as ComponentType[];
 export const deadPropsOf = (c: CollectionRow) => JSON.parse(c.dead_props) as Record<string, string>;
 
-const COLUMNS =
+/** Components a collection can hold: calendar components, or VCARD for an address book. */
+export type CollectionComponent = ComponentType | "VCARD";
+
+const BASE_COLUMNS =
   "id, user_id, slug, displayname, description, color, sort_order, timezone, components, dead_props, sync_revision, pruned_revision, created_at, updated_at";
 
-export async function listCollections(db: D1Database, userId: number): Promise<CollectionRow[]> {
-  const { results } = await db
-    .prepare(`SELECT ${COLUMNS} FROM collections WHERE user_id = ? AND deleted_at IS NULL ORDER BY slug`)
-    .bind(userId)
-    .all<CollectionRow>();
+/** Before migration 0002 there is no `kind` column and every collection is a calendar. */
+const columns = () => `${BASE_COLUMNS}, ${cardDavReady() ? "kind" : "'calendar' AS kind"}`;
+
+export async function listCollections(db: D1Database, userId: number, kind?: CollectionKind): Promise<CollectionRow[]> {
+  const filter = kind && cardDavReady() ? "AND kind = ?" : "";
+  // without the column every collection is a calendar, so an address-book listing is empty
+  if (kind === "addressbook" && !cardDavReady()) return [];
+  // an address-book home lists in creation order, so the default book comes first (D-026 item 10)
+  const order = kind === "addressbook" ? "created_at, id" : "slug";
+  const stmt = db.prepare(`SELECT ${columns()} FROM collections WHERE user_id = ? AND deleted_at IS NULL ${filter} ORDER BY ${order}`);
+  const { results } = await (filter ? stmt.bind(userId, kind) : stmt.bind(userId)).all<CollectionRow>();
   return results;
 }
 
 export async function getCollection(db: D1Database, userId: number, slug: string): Promise<CollectionRow | null> {
   return db
-    .prepare(`SELECT ${COLUMNS} FROM collections WHERE user_id = ? AND slug = ? AND deleted_at IS NULL`)
+    .prepare(`SELECT ${columns()} FROM collections WHERE user_id = ? AND slug = ? AND deleted_at IS NULL`)
     .bind(userId, slug)
     .first<CollectionRow>();
 }
@@ -61,10 +74,12 @@ export function createCollectionStatements(
   db: D1Database,
   userId: number,
   slug: string,
-  components: ComponentType[],
+  components: CollectionComponent[],
   props: CollectionProps,
   audit: Audit,
+  kind: CollectionKind = "calendar",
 ): D1PreparedStatement[] {
+  const withKind = cardDavReady();
   // A collection re-created under a deleted one's slug continues its revision
   // sequence, so consumers keying events on (slug, object) by revision never
   // see a new event as older than one they already hold.
@@ -73,8 +88,8 @@ export function createCollectionStatements(
     db
       .prepare(
         `INSERT INTO collections (user_id, slug, displayname, description, color, sort_order, timezone, components, dead_props,
-                                  created_at, updated_at, sync_revision, pruned_revision)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${priorRevision}, ${priorRevision})`,
+                                  ${withKind ? "kind, " : ""}created_at, updated_at, sync_revision, pruned_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${withKind ? "?, " : ""}?, ?, ${priorRevision}, ${priorRevision})`,
       )
       .bind(
         userId,
@@ -86,6 +101,7 @@ export function createCollectionStatements(
         props.timezone ?? null,
         components.join(","),
         JSON.stringify(props.dead_props ?? {}),
+        ...(withKind ? [kind] : []),
         audit.at,
         audit.at,
         userId,

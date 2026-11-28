@@ -295,3 +295,50 @@ describe("well-known URI (RFC 6764)", () => {
     }
   });
 });
+
+// Gaps found by CalDAVTester's CardDAV scripts (D-029).
+describe("CardDAV: lenient lines and address-data versions (RFC 6352 §8.6, §8.7)", () => {
+  const vcf = { "Content-Type": "text/vcard; charset=utf-8" };
+  const book = "/dav/addressbooks/alice/contacts/";
+  const CARD = (extra: string) => `BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u1\r\nFN:A\r\n${extra}END:VCARD\r\n`;
+
+  async function setup() {
+    const { env } = makeEnv();
+    const { auth } = await userWithPassword(env);
+    expect((await call(env, "PROPFIND", book, { auth, headers: { Depth: "0" } })).status).toBe(207);
+    return { env, auth };
+  }
+
+  it("keeps a content line that has no colon lenient: stored and returned byte for byte (D-029)", async () => {
+    const { env, auth } = await setup();
+    // the second line of a broken fold: exporters produce it, and refusing would lose data the client thinks it saved
+    const body = CARD("ADR:;;2 Fidel Ave. Suite 100;Mountain \r\nView;CA;94040;USA\r\n");
+    expect((await put(env, auth, `${book}a.vcf`, body, vcf)).status).toBe(201);
+    const got = await call(env, "GET", `${book}a.vcf`, { auth });
+    expect(got.status).toBe(200);
+    expect(await got.text()).toBe(body);
+  });
+
+  it("still accepts folded lines and blank lines inside a card", async () => {
+    const { env, auth } = await setup();
+    const res = await put(env, auth, `${book}a.vcf`, CARD("ADR:;;2 Fidel Ave. Suite 100;Mountain\r\n  View;CA;94040;USA\r\n\r\n"), vcf);
+    expect(res.status).toBe(201);
+  });
+
+  const asks = (version: string) => `<C:address-data content-type="text/vcard" version="${version}"/>`;
+  const queryBody = (data: string) =>
+    `<C:addressbook-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><D:getetag/>${data}</D:prop><C:filter><C:prop-filter name="FN"/></C:filter></C:addressbook-query>`;
+  const multigetBody = (data: string) =>
+    `<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><D:getetag/>${data}</D:prop><D:href>${book}a.vcf</D:href></C:addressbook-multiget>`;
+
+  for (const [name, body] of [["addressbook-query", queryBody], ["addressbook-multiget", multigetBody]] as const) {
+    it(`${name} refuses an address-data version other than 3.0 and 4.0 with supported-address-data`, async () => {
+      const { env, auth } = await setup();
+      await put(env, auth, `${book}a.vcf`, CARD(""), vcf);
+      await expectPrecondition(await report(env, auth, book, body(asks("2.0"))), 403, "supported-address-data");
+      expect((await report(env, auth, book, body(asks("3.0")))).status).toBe(207);
+      expect((await report(env, auth, book, body(asks("4.0")))).status).toBe(207);
+      expect((await report(env, auth, book, body("<C:address-data/>"))).status).toBe(207);
+    });
+  }
+});

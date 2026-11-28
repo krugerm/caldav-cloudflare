@@ -2,6 +2,7 @@ import type { AppEnv } from "../env";
 import { publishChanges } from "../events/publish";
 import { loggedRevisions } from "../store/batch";
 import { HttpError } from "../http/errors";
+import { cardDavReady } from "../store/schema";
 import { createUser, getUser } from "../store/users";
 import { sha256Hex, timingSafeEqualStrings } from "../util/crypto";
 import { nowSeconds } from "../util/time";
@@ -14,6 +15,8 @@ export interface Principal {
   /** App password id; recorded as the actor of every change this caller makes. */
   actor: string;
   scope: Scope;
+  /** The user predates migration 0002 and has not been given a default address book yet. */
+  needsAddressBook: boolean;
 }
 
 const REALM = 'Basic realm="CalDAV", charset="UTF-8"';
@@ -40,6 +43,7 @@ interface AuthRow {
   last_used_at: number | null;
   user_id: number;
   username: string;
+  addressbook_provisioned?: number;
 }
 
 /**
@@ -50,7 +54,7 @@ export async function authenticate(env: AppEnv, request: Request): Promise<{ pri
   const creds = parseBasic(request.headers.get("Authorization"));
   if (!creds) throw unauthorized();
   const row = await env.DB.prepare(
-    `SELECT p.id, p.scope_json, p.last_used_at, u.id AS user_id, u.username
+    `SELECT p.id, p.scope_json, p.last_used_at, u.id AS user_id, u.username${cardDavReady() ? ", u.addressbook_provisioned" : ""}
      FROM app_passwords p JOIN users u ON u.id = p.user_id
      WHERE p.token_hash = ? AND p.revoked_at IS NULL`,
   )
@@ -64,7 +68,13 @@ export async function authenticate(env: AppEnv, request: Request): Promise<{ pri
       ? env.DB.prepare("UPDATE app_passwords SET last_used_at = ? WHERE id = ?").bind(now, row.id).run()
       : undefined;
   return {
-    principal: { userId: row.user_id, username: row.username, actor: row.id, scope: parseScope(row.scope_json) },
+    principal: {
+      userId: row.user_id,
+      username: row.username,
+      actor: row.id,
+      scope: parseScope(row.scope_json),
+      needsAddressBook: cardDavReady() && row.addressbook_provisioned === 0,
+    },
     touch,
   };
 }

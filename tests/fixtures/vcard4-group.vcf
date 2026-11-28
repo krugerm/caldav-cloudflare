@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:4.0
+KIND:group
+FN:Project Team
+UID:0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a
+MEMBER:urn:uuid:b3c9d1e2-7f40-4a55-8b6c-2d1e0f9a8b7c
+MEMBER:urn:uuid:f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b
+END:VCARD

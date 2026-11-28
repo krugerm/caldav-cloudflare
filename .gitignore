@@ -6,3 +6,5 @@ dist/
 coverage/
 .tmp/
 !.dev.vars.example
+.plan/
+.superpowers/

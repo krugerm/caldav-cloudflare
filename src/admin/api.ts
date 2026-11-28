@@ -5,7 +5,8 @@
 //   DELETE /admin/api/users/:user
 //   POST   /admin/api/users/:user/passwords              {"label", "scope"?}  -> {"id", "token"}
 //   DELETE /admin/api/users/:user/passwords/:id          (revoke)
-//   POST   /admin/api/users/:user/collections            {"slug", "displayname"?, "components"?, "color"?}
+//   POST   /admin/api/users/:user/collections            {"slug", "displayname"?, "components"?, "color"?, "kind"?: "calendar" | "addressbook"}
+//                                                       (address books: 503 until migration 0002 is applied)
 //   DELETE /admin/api/users/:user/collections/:slug
 import type { AppEnv } from "../env";
 import {

@@ -17,12 +17,13 @@ describe("event stream", () => {
     const put = await call(env, "PUT", "/dav/calendars/alice/tasks/t.ics", { auth, headers: ics, body: todo("t") });
     expect(queue.sent).toHaveLength(1);
     const ev = queue.sent[0]!;
-    expect(Object.keys(ev).sort()).toEqual(["actor", "at", "collection", "component", "etag", "id", "object", "revision", "type", "uid", "user", "v"]);
+    expect(Object.keys(ev).sort()).toEqual(["actor", "at", "collection", "component", "etag", "id", "kind", "object", "revision", "type", "uid", "user", "v"]);
     expect(ev).toMatchObject({
       v: 1,
       type: "object.created",
       user: "alice",
       collection: "tasks",
+      kind: "calendar",
       object: "t.ics",
       uid: "t",
       component: "VTODO",

@@ -114,6 +114,68 @@ describe("PROPFIND on the calendar home", () => {
     expect(cal.props.get("{DAV:}displayname")!.text).toBe("");
   });
 
+  describe("propname by resource kind", () => {
+    const propname = `<?xml version="1.0"?><propfind xmlns="DAV:"><propname/></propfind>`;
+    const CALDAV = "{urn:ietf:params:xml:ns:caldav}";
+    const CARDDAV = "{urn:ietf:params:xml:ns:carddav}";
+    // what a calendar listed before the CardDAV branch (base d5a559c), in order
+    const PRE_BRANCH_CALENDAR = [
+      ...[
+        "resourcetype",
+        "displayname",
+        "current-user-principal",
+        "principal-URL",
+        "principal-collection-set",
+        "owner",
+        "current-user-privilege-set",
+        "supported-privilege-set",
+        "supported-report-set",
+        "sync-token",
+        "getetag",
+        "getcontenttype",
+        "getcontentlength",
+        "getlastmodified",
+        "quota-available-bytes",
+        "quota-used-bytes",
+      ].map((n) => `{DAV:}${n}`),
+      ...[
+        "calendar-home-set",
+        "calendar-user-address-set",
+        "supported-calendar-component-set",
+        "supported-calendar-data",
+        "max-resource-size",
+        "calendar-description",
+        "calendar-timezone",
+      ].map((n) => CALDAV + n),
+      "{http://calendarserver.org/ns/}getctag",
+      "{http://apple.com/ns/ical/}calendar-color",
+      "{http://apple.com/ns/ical/}calendar-order",
+    ];
+
+    const names = async (path: string) => {
+      const { env } = makeEnv();
+      const { auth } = await userWithPassword(env);
+      const all = responses(await xml(await call(env, "PROPFIND", path, { auth, headers: { Depth: "0" }, body: propname })));
+      return [...all.values()][0]!.props.keys();
+    };
+
+    it("lists a calendar's pre-branch names and no CardDAV names", async () => {
+      expect([...(await names("/dav/calendars/alice/calendar/"))]).toEqual(PRE_BRANCH_CALENDAR);
+      expect([...(await names("/dav/calendars/alice/"))]).toEqual(PRE_BRANCH_CALENDAR);
+    });
+
+    it("lists an address book's names without CalDAV or Apple calendar names", async () => {
+      for (const path of ["/dav/addressbooks/alice/contacts/", "/dav/addressbooks/alice/"]) {
+        const keys = [...(await names(path))];
+        expect(keys.filter((k) => k.startsWith(CALDAV) || k.includes("apple.com")), path).toEqual([]);
+        expect(keys).toContain("{DAV:}resourcetype");
+      }
+      const book = [...(await names("/dav/addressbooks/alice/contacts/"))];
+      expect(book).toContain(`${CARDDAV}supported-address-data`);
+      expect(book).toContain("{http://calendarserver.org/ns/}getctag");
+    });
+  });
+
   it("limits a scoped app password to its collections and to read privileges", async () => {
     const { env } = makeEnv();
     const { auth } = await userWithPassword(env, "alice", JSON.stringify({ access: "read", collections: ["tasks"] }));

@@ -1,0 +1,12 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:+//IDN bitfire.at//DAVx5/4.4.2 ez-vcard/0.12.1
+UID:b3c9d1e2-7f40-4a55-8b6c-2d1e0f9a8b7c
+N:Muster;Max;;;
+FN:Max Muster
+TEL;TYPE=CELL:+41 79 555 02 34
+EMAIL;TYPE=HOME:max@example.org
+ADR;TYPE=HOME:;;Bahnhofstrasse 1;Zuerich;;8001;Switzerland
+CATEGORIES:Family,Friends
+REV:20261120T101500Z
+END:VCARD

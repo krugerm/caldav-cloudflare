@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { call, makeEnv, userWithPassword } from "./helpers";
 
 const fixtureBytes = (name: string) => Uint8Array.from(atob(testEnv.FIXTURES[name]!), (c) => c.charCodeAt(0));
-const fixtureNames = Object.keys(testEnv.FIXTURES).sort();
+const fixtureNames = Object.keys(testEnv.FIXTURES).filter((n) => n.endsWith(".ics")).sort();
 
 const componentOf = (bytes: Uint8Array) => /BEGIN:(VEVENT|VTODO|VJOURNAL)/.exec(new TextDecoder().decode(bytes))![1]!;
 const collectionFor = { VEVENT: "calendar", VTODO: "tasks", VJOURNAL: "journal" } as Record<string, string>;

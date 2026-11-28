@@ -29,7 +29,7 @@ export async function childrenOf(ctx: DavContext, r: Resource): Promise<Resource
     case "principals":
       return [{ kind: "principal", user: ctx.principal.username }];
     case "home": {
-      const colls = await listCollections(ctx.env.DB, ctx.principal.userId);
+      const colls = await listCollections(ctx.env.DB, ctx.principal.userId, r.collKind);
       return colls
         .filter((coll) => canSeeCollection(ctx.principal.scope, coll.slug))
         .map((coll) => ({ kind: "collection" as const, user: r.user, coll }));

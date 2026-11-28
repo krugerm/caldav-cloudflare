@@ -1,0 +1,7 @@
+begin:vcard
+version:3.0
+n:Low;Case;;;
+fn:Case Low
+email;type=internet:low@example.com
+uid:lower-0001
+end:vcard

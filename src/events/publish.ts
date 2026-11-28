@@ -1,5 +1,7 @@
 import type { AppEnv } from "../env";
 import { isoFromSeconds } from "../util/time";
+import { cardDavReady } from "../store/schema";
+import type { CollectionKind } from "../store/collections";
 import type { ChangeEvent } from "./event";
 
 interface ChangeRow {
@@ -14,11 +16,14 @@ interface ChangeRow {
   at: number;
   username: string;
   slug: string;
+  /** Absent before migration 0002. */
+  kind?: CollectionKind;
 }
 
-const SELECT_CHANGES = `
+/** `co.kind` is only selected once the column exists; until then events carry no kind. */
+const selectChanges = () => `
   SELECT ch.collection_id, ch.revision, ch.type, ch.object_name, ch.uid, ch.component, ch.etag,
-         ch.actor, ch.at, u.username, co.slug
+         ch.actor, ch.at, u.username, co.slug${cardDavReady() ? ", co.kind" : ""}
   FROM changes ch
   JOIN collections co ON co.id = ch.collection_id
   JOIN users u ON u.id = co.user_id`;
@@ -34,6 +39,7 @@ export function toEvent(r: ChangeRow): ChangeEvent {
     actor: r.actor ?? "",
     at: isoFromSeconds(r.at),
   };
+  if (r.kind) ev.kind = r.kind;
   if (r.object_name !== null) ev.object = r.object_name;
   if (r.uid !== null) ev.uid = r.uid;
   if (r.component !== null) ev.component = r.component;
@@ -100,7 +106,7 @@ async function sendAndMark(env: AppEnv, rows: ChangeRow[]): Promise<number> {
 export async function publishChanges(env: AppEnv, keys: { collection_id: number; revision: number }[]): Promise<void> {
   if (keys.length === 0) return;
   const where = keys.map(() => "(ch.collection_id = ? AND ch.revision = ?)").join(" OR ");
-  const { results } = await env.DB.prepare(`${SELECT_CHANGES} WHERE ${where} ORDER BY ch.collection_id, ch.revision`)
+  const { results } = await env.DB.prepare(`${selectChanges()} WHERE ${where} ORDER BY ch.collection_id, ch.revision`)
     .bind(...keys.flatMap((k) => [k.collection_id, k.revision]))
     .all<ChangeRow>();
   try {
@@ -119,7 +125,7 @@ export async function republishPending(env: AppEnv, now: number, graceSeconds = 
   let sent = 0;
   for (;;) {
     const { results } = await env.DB.prepare(
-      `${SELECT_CHANGES} WHERE ch.published = 0 AND ch.publish_attempts < ? AND ch.at <= ?
+      `${selectChanges()} WHERE ch.published = 0 AND ch.publish_attempts < ? AND ch.at <= ?
        ORDER BY ch.publish_attempts, ch.at, ch.collection_id, ch.revision LIMIT ?`,
     )
       .bind(MAX_ATTEMPTS, now - graceSeconds, limit)

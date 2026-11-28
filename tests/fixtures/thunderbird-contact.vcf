@@ -1,0 +1,10 @@
+BEGIN:VCARD
+VERSION:4.0
+EMAIL;PREF=1:erika@example.net
+FN:Erika Mustermann
+N:Mustermann;Erika;;;
+TEL;TYPE=work;VALUE=text:+49 30 555 0101
+NICKNAME:Eri
+UID:f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b
+PRODID:-//Mozilla.org/NONSGML Mozilla Calendar V1.1//EN
+END:VCARD

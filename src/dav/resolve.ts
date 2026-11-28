@@ -1,9 +1,10 @@
-import { canSeeCollection } from "../auth/scope";
+import { canManageCollections, canSeeCollection } from "../auth/scope";
 import { HttpError } from "../http/errors";
 import { getCollection } from "../store/collections";
 import { getObject } from "../store/objects";
+import { getAddressBookHomeProps } from "../store/users";
 import type { DavContext, Resource } from "./context";
-import type { Address } from "./paths";
+import { kindOf, type Address } from "./paths";
 
 export const notFound = () => new HttpError(404, "not found");
 
@@ -18,13 +19,23 @@ export async function resolve(ctx: DavContext, a: Address): Promise<Resource | n
     case "principals":
       return { kind: a.kind };
     case "principal":
-    case "home":
-      return a.user === ctx.principal.username ? { kind: a.kind, user: a.user } : null;
+      return a.user === ctx.principal.username ? { kind: "principal", user: a.user } : null;
+    case "home": {
+      if (a.user !== ctx.principal.username) return null;
+      const collKind = kindOf(a.area);
+      // only the address-book home keeps dead properties (D-026 item 2)
+      // a password limited to some collections must not read them (me-card names a card it may not see)
+      if (collKind === "addressbook" && canManageCollections(ctx.principal.scope)) {
+        return { kind: "home", user: a.user, collKind, deadProps: await getAddressBookHomeProps(ctx.env.DB, ctx.principal.userId) };
+      }
+      return { kind: "home", user: a.user, collKind };
+    }
     case "collection":
     case "object": {
       if (a.user !== ctx.principal.username || !canSeeCollection(ctx.principal.scope, a.collection)) return null;
       const coll = await getCollection(ctx.env.DB, ctx.principal.userId, a.collection);
-      if (!coll) return null;
+      // a slug is unique per user, so a collection of the other kind is simply not in this area
+      if (!coll || coll.kind !== kindOf(a.area)) return null;
       if (a.kind === "collection") return { kind: "collection", user: a.user, coll };
       const obj = await getObject(ctx.env.DB, coll.id, a.object);
       return obj ? { kind: "object", user: a.user, coll, obj } : null;

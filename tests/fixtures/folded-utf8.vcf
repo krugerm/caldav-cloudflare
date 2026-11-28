@@ -1,0 +1,11 @@
+BEGIN:VCARD
+VERSION:3.0
+N:Fold;Utf;;;
+FN:Utf Fold
+NOTE:Zürich, 東京, Привет, 안녕하세요, 😀 Zürich, 東京, 
+ Привет, 안녕하세요, 😀 Zürich, 東京, Привет, 안녕
+ 하세요, 😀 Zürich, 東京, Привет, 안녕하세요, 😀 Züri
+ ch, 東京, Привет, 안녕하세요, 😀 Zürich, 東京, Прив
+ ет, 안녕하세요, 😀 end
+UID:fold-0001
+END:VCARD

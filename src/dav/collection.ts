@@ -12,14 +12,16 @@ import {
   deleteCollectionStatements,
   getCollection,
   updateCollectionStatements,
+  type CollectionKind,
   type CollectionProps,
   type ComponentType,
 } from "../store/collections";
+import { getAddressBookHomeProps, updateAddressBookHomePropsStatements } from "../store/users";
 import { nowSeconds } from "../util/time";
 import { commit, type DavContext, type Resource } from "./context";
 import { multistatus, propNode, statusLine } from "./multistatus";
-import { href, isValidName, type Address } from "./paths";
-import { WRITABLE, isLiveProperty } from "./props";
+import { href, isValidName, kindOf, type Address } from "./paths";
+import { WRITABLE, WRITABLE_FOR, isLiveProperty } from "./props";
 import { NS, XML_FORBIDDEN, child, children, clark, d, serializeFragment, type XNode, type XmlElement } from "./xml";
 
 const forbidden = (msg: string) => new HttpError(403, msg, pre.dav("need-privileges"));
@@ -49,7 +51,10 @@ function applyProps(
   ops: { op: "set" | "remove"; prop: XmlElement }[],
   dead: Record<string, string>,
   creating: boolean,
+  /** What the properties go on: a collection of this kind, or the address-book home (dead properties only). */
+  target: CollectionKind | "home",
 ): { props: CollectionProps; components?: ComponentType[]; outcomes: PropOutcome[] } {
+  const writable = target === "home" ? new Set<string>() : WRITABLE_FOR[target];
   const props: CollectionProps = {};
   let components: ComponentType[] | undefined;
   let deadChanged = false;
@@ -61,7 +66,7 @@ function applyProps(
       outcomes.push({ key, status: 403 });
       continue;
     }
-    const column = WRITABLE[key];
+    const column = writable.has(key) ? WRITABLE[key] : undefined;
     if (column) {
       const limit = column === "timezone" ? LIMITS.timezoneBytes : LIMITS.textBytes;
       if (op === "set" && byteLength(prop.text) > limit) {
@@ -75,15 +80,15 @@ function applyProps(
       }
       props[column] = op === "set" ? prop.text : null;
       outcomes.push({ key, status: 200 });
-    } else if (key === COMPONENT_SET && creating && op === "set") {
+    } else if (key === COMPONENT_SET && creating && op === "set" && target === "calendar") {
       const names = children(prop, NS.CALDAV, "comp").map((c) => (c.attrs.name ?? "").toUpperCase());
       const ok = names.length > 0 && names.every((n): n is ComponentType => (COMPONENT_TYPES as readonly string[]).includes(n));
       if (ok) components = [...new Set(names as ComponentType[])];
       outcomes.push(ok ? { key, status: 200 } : { key, status: 403, precondition: "supported-calendar-component" });
     } else if (key === RESOURCETYPE && creating) {
-      // extended MKCOL sends the resource type; only calendars can be created here
-      const isCalendar = !!child(prop, NS.CALDAV, "calendar");
-      outcomes.push(isCalendar ? { key, status: 200 } : { key, status: 403, precondition: "valid-resourcetype" });
+      // extended MKCOL sends the resource type, which must match the URL area
+      const matches = !!child(prop, target === "addressbook" ? NS.CARDDAV : NS.CALDAV, target === "addressbook" ? "addressbook" : "calendar");
+      outcomes.push(matches ? { key, status: 200 } : { key, status: 403, precondition: "valid-resourcetype" });
     } else if (isLiveProperty(key)) {
       outcomes.push({ key, status: 403, precondition: "cannot-modify-protected-property" });
     } else {
@@ -98,7 +103,7 @@ function applyProps(
     const tooBig = byteLength(JSON.stringify(dead)) > LIMITS.deadPropBytes;
     if (tooMany || tooBig) {
       // the dead properties being set are what doesn't fit
-      for (const o of outcomes) if (o.status === 200 && !isLiveProperty(o.key) && !WRITABLE[o.key]) o.status = 507;
+      for (const o of outcomes) if (o.status === 200 && !isLiveProperty(o.key) && !writable.has(o.key)) o.status = 507;
     }
     props.dead_props = dead;
   }
@@ -144,26 +149,29 @@ const propstatResponse = (target: string, outcomes: PropOutcome[]) =>
  * not offered: workerd rejects the method before the Worker runs (D-010).
  */
 export async function makeCollection(ctx: DavContext, address: Address, existing: Resource | null): Promise<Response> {
-  if (address.kind !== "collection") throw new HttpError(403, "MKCOL is only allowed for a calendar collection URL");
+  if (address.kind !== "collection") throw new HttpError(403, "MKCOL is only allowed for a calendar or address-book collection URL");
   if (address.user !== ctx.principal.username) throw new HttpError(404, "not found");
+  const kind = kindOf(address.area);
+  const [typeNs, typeName] = kind === "addressbook" ? [NS.CARDDAV, "addressbook"] : [NS.CALDAV, "calendar"];
   if (!canManageCollections(ctx.principal.scope)) throw forbidden("this app password cannot create collections");
   if (existing) throw new HttpError(405, "a resource already exists here", pre.dav("resource-must-be-null"), { Allow: "OPTIONS, PROPFIND, PROPPATCH, DELETE, REPORT" });
   if (!isValidName(address.collection)) throw new HttpError(400, "invalid collection name");
   const body = await readXml(ctx.request);
   if (body && (body.ns !== NS.DAV || body.name !== "mkcol")) throw new HttpError(400, "expected DAV:mkcol body");
   const ops = propertyOps(body);
-  if (!ops.some((o) => clark(o.prop.ns, o.prop.name) === RESOURCETYPE && child(o.prop, NS.CALDAV, "calendar"))) {
-    // plain collections aren't part of the URL layout
-    throw new HttpError(403, "only calendar collections can be created", pre.dav("valid-resourcetype"));
+  if (!ops.some((o) => clark(o.prop.ns, o.prop.name) === RESOURCETYPE && child(o.prop, typeNs, typeName))) {
+    // plain collections aren't part of the URL layout, and each area holds one kind
+    throw new HttpError(403, `only ${kind} collections can be created here`, pre.dav("valid-resourcetype"));
   }
-  const { props, components, outcomes } = applyProps(ops, {}, true);
-  const target = href.collection(address.user, address.collection);
+  const { props, components, outcomes } = applyProps(ops, {}, true, kind);
+  const target = href.collection(address.user, address.collection, kind);
   if (outcomes.some((o) => o.status !== 200)) {
     // RFC 5689 §3.3: report per-property failures and create nothing
     return xmlResponse(d("mkcol-response", propstatElements(outcomes)), 403);
   }
   try {
-    await commit(ctx, createCollectionStatements(ctx.env.DB, ctx.principal.userId, address.collection, components ?? ["VEVENT", "VTODO"], props, audit(ctx)));
+    const held = kind === "addressbook" ? ["VCARD" as const] : (components ?? ["VEVENT", "VTODO"]);
+    await commit(ctx, createCollectionStatements(ctx.env.DB, ctx.principal.userId, address.collection, held, props, audit(ctx), kind));
   } catch (e) {
     if (e instanceof UniqueViolation) throw new HttpError(405, "a resource already exists here", pre.dav("resource-must-be-null"));
     throw e;
@@ -171,12 +179,45 @@ export async function makeCollection(ctx: DavContext, address: Address, existing
   return empty(201, { Location: target, "Content-Length": "0" });
 }
 
+/**
+ * PROPPATCH on the address-book home: dead properties only (`me-card` among them, D-026 items 1-2),
+ * stored on the user row. Live properties of the home are protected.
+ */
+async function proppatchHome(
+  ctx: DavContext,
+  target: Extract<Resource, { kind: "home" }>,
+  ops: { op: "set" | "remove"; prop: XmlElement }[],
+): Promise<Response> {
+  // the same grant the home advertises as write-properties
+  if (!canManageCollections(ctx.principal.scope)) throw forbidden("this app password cannot change the address-book home");
+  const path = href.home(target.user, "addressbook");
+  let before = target.deadProps ?? "{}";
+  let outcomes: PropOutcome[];
+  // As for a collection: a concurrent PROPPATCH fails the batch; re-read and re-apply once.
+  for (let attempt = 0; ; attempt++) {
+    const applied = applyProps(ops, JSON.parse(before) as Record<string, string>, false, "home");
+    outcomes = applied.outcomes;
+    if (outcomes.some((o) => o.status !== 200)) break;
+    if (!applied.props.dead_props) break; // nothing to store
+    try {
+      await commit(ctx, updateAddressBookHomePropsStatements(ctx.env.DB, ctx.principal.userId, before, applied.props.dead_props));
+      break;
+    } catch (e) {
+      if (!(e instanceof PreconditionFailed)) throw e;
+      if (attempt > 0) throw new HttpError(409, "the address-book home changed during the update; retry");
+      before = await getAddressBookHomeProps(ctx.env.DB, ctx.principal.userId);
+    }
+  }
+  return xmlResponse(propstatResponse(path, outcomes));
+}
+
 export async function proppatch(ctx: DavContext, target: Resource): Promise<Response> {
   const body = await readXml(ctx.request);
   if (!body || body.ns !== NS.DAV || body.name !== "propertyupdate") throw new HttpError(400, "expected DAV:propertyupdate");
   const ops = propertyOps(body);
+  if (target.kind === "home" && target.collKind === "addressbook") return proppatchHome(ctx, target, ops);
   if (target.kind !== "collection") {
-    // only collections carry settable properties
+    // only collections and the address-book home carry settable properties
     const keys = ops.map((o) => ({ key: clark(o.prop.ns, o.prop.name), status: 403 as const, precondition: "cannot-modify-protected-property" }));
     return xmlResponse(propstatResponse(ctx.url.pathname, keys));
   }
@@ -186,7 +227,7 @@ export async function proppatch(ctx: DavContext, target: Resource): Promise<Resp
   // The batch fails if the collection changed since it was read (a concurrent write would
   // otherwise lose dead properties); re-read and re-apply once.
   for (let attempt = 0; ; attempt++) {
-    const applied = applyProps(ops, deadPropsOf(coll), false);
+    const applied = applyProps(ops, deadPropsOf(coll), false, coll.kind);
     outcomes = applied.outcomes;
     if (outcomes.some((o) => o.status !== 200)) break;
     try {
@@ -200,7 +241,7 @@ export async function proppatch(ctx: DavContext, target: Resource): Promise<Resp
       coll = fresh;
     }
   }
-  return xmlResponse(propstatResponse(href.collection(target.user, target.coll.slug), outcomes));
+  return xmlResponse(propstatResponse(href.collection(target.user, target.coll.slug, target.coll.kind), outcomes));
 }
 
 export async function deleteCollection(ctx: DavContext, target: Extract<Resource, { kind: "collection" }>): Promise<Response> {

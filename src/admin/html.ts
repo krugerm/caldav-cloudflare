@@ -1,5 +1,7 @@
 // Server-rendered admin page. Every interpolated value goes through esc().
-import type { UserView } from "./service";
+import { href } from "../dav/paths";
+import { cardDavReady } from "../store/schema";
+import { MIGRATION_COMMAND, type UserView } from "./service";
 
 export const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
@@ -31,9 +33,13 @@ button.link { background: none; border: 0; color: var(--danger); padding: 0; }
 code, .token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; } .token { font-size: 18px; padding: 12px; border: 1px dashed var(--line); border-radius: 8px; word-break: break-all; user-select: all; }
 `;
 
+// Static markup; the message text matches MIGRATION_PENDING with the command in <code>.
+const MIGRATION_BANNER = `<div class="card error">Database migration 0002 hasn't been applied. Run <code>${esc(MIGRATION_COMMAND)}</code>.</div>`;
+
 export function page(title: string, body: string, status = 200): Response {
+  const banner = cardDavReady() ? "" : MIGRATION_BANNER;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
+<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${banner}${body}</main></body></html>`;
   return new Response(html, {
     status,
     headers: {
@@ -63,15 +69,24 @@ function userCard(user: UserView, origin: string): string {
         )
         .join("")}</table></div>`
     : `<p class="muted">No app passwords yet.</p>`;
-  const collections = user.collections.length
-    ? `<div class="scroll"><table><tr><th>Collection</th><th>Components</th><th>Objects</th><th>URL</th><th></th></tr>${user.collections
-        .map(
-          (c) => `<tr><td>${esc(c.displayname ?? c.slug)} <span class="muted">${esc(c.slug)}</span></td><td>${c.components.join(", ")}</td>
-            <td>${c.objects} (${bytes(c.bytes)})</td><td><code>${esc(origin)}/dav/calendars/${esc(u(user.username))}/${esc(u(c.slug))}/</code></td>
+  const collectionTable = (items: UserView["collections"], empty: string) =>
+    items.length
+      ? `<div class="scroll"><table><tr><th>Name</th><th>Components</th><th>Objects</th><th>URL</th><th></th></tr>${items
+          .map(
+            (c) => `<tr><td>${esc(c.displayname ?? c.slug)} <span class="muted">${esc(c.slug)}</span></td><td>${c.components.map(esc).join(", ")}</td>
+            <td>${c.objects} (${bytes(c.bytes)})</td><td><code>${esc(origin)}${esc(href.collection(user.username, c.slug, c.kind))}</code></td>
             <td><form class="inline" method="post" action="${base}/collections/${u(c.slug)}/delete"><button class="link">Delete</button></form></td></tr>`,
-        )
-        .join("")}</table></div>`
-    : `<p class="muted">No collections.</p>`;
+          )
+          .join("")}</table></div>`
+      : `<p class="muted">${empty}</p>`;
+  const calendars = collectionTable(
+    user.collections.filter((c) => c.kind === "calendar"),
+    "No calendars.",
+  );
+  const addressBooks = collectionTable(
+    user.collections.filter((c) => c.kind === "addressbook"),
+    "No address books.",
+  );
   const collectionChecks = user.collections
     .map((c) => `<label class="check"><input type="checkbox" name="collections" value="${esc(c.slug)}"> ${esc(c.slug)}</label>`)
     .join("");
@@ -83,14 +98,23 @@ function userCard(user: UserView, origin: string): string {
     <label class="check"><input type="checkbox" name="readonly" value="1"> read-only</label>
     ${collectionChecks ? `<span class="muted">limit to:</span>${collectionChecks}` : ""}
     <button>Issue app password</button></div></form>
-  <h3>Collections</h3>${collections}
+  <h3>Calendars</h3>${calendars}
   <form method="post" action="${base}/collections"><div class="row">
     <label>Slug<input type="text" name="slug" required maxlength="64" placeholder="work"></label>
     <label>Name<input type="text" name="displayname" maxlength="200" placeholder="Work"></label>
     <label class="check"><input type="checkbox" name="components" value="VEVENT" checked> events</label>
     <label class="check"><input type="checkbox" name="components" value="VTODO"> tasks</label>
     <label class="check"><input type="checkbox" name="components" value="VJOURNAL"> journal</label>
-    <button>Create collection</button></div></form>
+    <button>Create calendar</button></div></form>
+  <h3>Address books</h3>${addressBooks}
+  ${
+    cardDavReady()
+      ? `<form method="post" action="${base}/collections"><div class="row"><input type="hidden" name="kind" value="addressbook">
+    <label>Slug<input type="text" name="slug" required maxlength="64" placeholder="contacts"></label>
+    <label>Name<input type="text" name="displayname" maxlength="200" placeholder="Contacts"></label>
+    <button>Create address book</button></div></form>`
+      : ""
+  }
   ${user.is_admin ? "" : `<form method="post" action="${base}/delete" class="row"><button class="link">Delete user (after deleting their collections)</button></form>`}
 </section>`;
 }
@@ -105,7 +129,7 @@ ${error ? `<div class="card error">${esc(error)}</div>` : ""}
 <section class="card"><h2>New user</h2><form method="post" action="/admin/users"><div class="row">
   <label>Username<input type="text" name="username" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._@\\-]*"></label>
   <button>Create user</button></div></form>
-  <p class="muted">New users get a <code>calendar</code> (events) and a <code>tasks</code> (tasks) collection.</p></section>
+  <p class="muted">New users get a <code>calendar</code> (events) and a <code>tasks</code> (tasks) collection${cardDavReady() ? ", and a <code>contacts</code> address book" : ""}.</p></section>
 ${users.map((user) => userCard(user, origin)).join("")}`,
     failure?.status ?? 200,
   );

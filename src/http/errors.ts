@@ -26,4 +26,5 @@ export class HttpError extends Error {
 export const pre = {
   dav: (name: string, children?: XNode[]) => el(NS.DAV, name, children),
   caldav: (name: string, children?: XNode[]) => el(NS.CALDAV, name, children),
+  carddav: (name: string, children?: XNode[]) => el(NS.CARDDAV, name, children),
 };

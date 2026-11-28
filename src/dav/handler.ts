@@ -1,5 +1,7 @@
 import { authenticate } from "../auth/auth";
 import { config, type AppEnv } from "../env";
+import { cardDavReady } from "../store/schema";
+import { ensureAddressBook } from "../store/provision";
 import { HttpError } from "../http/errors";
 import { empty } from "../http/response";
 import type { DavContext, Resource } from "./context";
@@ -14,7 +16,8 @@ import { resolve, notFound } from "./resolve";
 // No MKCALENDAR: workerd rejects that method before the Worker sees it (D-010).
 export const ALLOW = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL, MOVE";
 // No calendar-auto-schedule: scheduling (RFC 6638) is out of scope, and clients read its absence.
-export const DAV_HEADER = "1, 3, calendar-access, extended-mkcol";
+// `addressbook` is offered only once migration 0002 is applied.
+export const davHeader = () => `1, 3, calendar-access, ${cardDavReady() ? "addressbook, " : ""}extended-mkcol`;
 
 type Handler = (ctx: DavContext, address: Address, target: Resource | null) => Promise<Response>;
 
@@ -52,11 +55,16 @@ export async function handleDav(request: Request, env: AppEnv, waitUntil: (p: Pr
   }
   if (request.method === "OPTIONS") {
     // unauthenticated, so clients can discover capabilities before logging in
-    return empty(200, { Allow: ALLOW, DAV: DAV_HEADER, "Content-Length": "0" });
+    return empty(200, { Allow: ALLOW, DAV: davHeader(), "Content-Length": "0" });
   }
   const { principal, touch } = await authenticate(env, request);
   if (touch) waitUntil(touch);
+  if (principal.needsAddressBook) await ensureAddressBook(env, principal.userId);
   if (!address) throw notFound();
+  // before migration 0002 there is nowhere to keep contacts; calendars keep working
+  if ("area" in address && address.area === "addressbooks" && !cardDavReady()) {
+    throw new HttpError(503, "CardDAV is not enabled yet: the database migration has not been applied", undefined, { "Retry-After": "300" });
+  }
   const handler = routes[request.method];
   if (!handler) throw new HttpError(405, "method not allowed", undefined, { Allow: ALLOW });
   const ctx: DavContext = { env, cfg: config(env), request, url, principal, waitUntil };

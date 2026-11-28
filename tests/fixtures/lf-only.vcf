@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:3.0
+N:Lf;Only;;;
+FN:Only Lf
+NOTE:line one is long enough to be folded by the client at seventy-five oct
+ ets in this card
+UID:lf-0001
+END:VCARD

@@ -1,6 +1,7 @@
 import { config, type AppEnv } from "./env";
 import { republishPending } from "./events/publish";
 import { sweepOrphanBodies } from "./store/bodies";
+import { checkSchema, SchemaProbeError } from "./store/schema";
 import { nowSeconds } from "./util/time";
 
 export const EVERY_MINUTE = "* * * * *";
@@ -30,6 +31,16 @@ export async function pruneChanges(env: AppEnv, now: number): Promise<void> {
 
 export async function runScheduled(cron: string, env: AppEnv, scheduledTime: number): Promise<void> {
   const now = Math.floor(scheduledTime / 1000) || nowSeconds();
+  try {
+    await checkSchema(env.DB);
+  } catch (e) {
+    // without a schema answer the events would lose their kind; the next run retries
+    if (e instanceof SchemaProbeError) {
+      console.error("cron skipped: schema probe failed", e);
+      return;
+    }
+    throw e;
+  }
   if (cron === EVERY_MINUTE) {
     await republishPending(env, now);
     return;

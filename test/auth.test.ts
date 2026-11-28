@@ -33,11 +33,11 @@ describe("authentication", () => {
     expect(row!.last_used_at).toBeGreaterThan(0);
   });
 
-  it("answers OPTIONS without credentials and advertises calendar-access only", async () => {
+  it("answers OPTIONS without credentials and advertises calendar-access and addressbook without scheduling", async () => {
     const { env } = makeEnv();
     const res = await call(env, "OPTIONS", "/dav/calendars/alice/");
     expect(res.status).toBe(200);
-    expect(res.headers.get("DAV")).toBe("1, 3, calendar-access, extended-mkcol");
+    expect(res.headers.get("DAV")).toBe("1, 3, calendar-access, addressbook, extended-mkcol");
     expect(res.headers.get("DAV")).not.toContain("calendar-auto-schedule");
     expect(res.headers.get("Allow")).toContain("REPORT");
   });
@@ -47,12 +47,13 @@ describe("bootstrap admin", () => {
   it("creates the admin user with default collections on the first request", async () => {
     const { env, queue } = makeEnv({ bootstrap: true });
     await call(env, "GET", "/");
-    expect(queue.sent.map((e) => e.type)).toEqual(["collection.created", "collection.created"]);
+    expect(queue.sent.map((e) => e.type)).toEqual(["collection.created", "collection.created", "collection.created"]);
     const user = await env.DB.prepare("SELECT id, is_admin FROM users WHERE username = 'admin'").first<{ id: number; is_admin: number }>();
     expect(user?.is_admin).toBe(1);
     const colls = await env.DB.prepare("SELECT slug, components FROM collections WHERE user_id = ? ORDER BY slug").bind(user!.id).all();
     expect(colls.results).toEqual([
       { slug: "calendar", components: "VEVENT" },
+      { slug: "contacts", components: "VCARD" },
       { slug: "tasks", components: "VTODO" },
     ]);
   });

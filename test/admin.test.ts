@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:test";
+import { afterEach, describe, expect, it } from "vitest";
 import type { AppEnv } from "../src/env";
+import { checkSchema, resetSchemaForTests } from "../src/store/schema";
 import { basic, call, makeEnv } from "./helpers";
 
 const ADMIN = basic("admin", "admin-secret-for-tests");
@@ -43,6 +45,7 @@ describe("admin JSON API", () => {
     expect(queue.sent.map((e) => [e.type, e.collection, e.actor])).toEqual([
       ["collection.created", "calendar", "admin"],
       ["collection.created", "tasks", "admin"],
+      ["collection.created", "contacts", "admin"],
     ]);
     const issued = await api(env, "POST", "/users/alice/passwords", { label: "iPhone" });
     expect(issued.status).toBe(201);
@@ -53,7 +56,7 @@ describe("admin JSON API", () => {
     const view = await (await api(env, "GET", "/users/alice")).json<{ passwords: { id: string; label: string }[]; collections: { slug: string }[] }>();
     expect(view.passwords).toEqual([expect.objectContaining({ id, label: "iPhone" })]);
     expect(JSON.stringify(view)).not.toContain(token);
-    expect(view.collections.map((c) => c.slug)).toEqual(["calendar", "tasks"]);
+    expect(view.collections.map((c) => c.slug)).toEqual(["calendar", "contacts", "tasks"]);
 
     expect((await api(env, "DELETE", `/users/alice/passwords/${id}`)).status).toBe(204);
     expect((await call(env, "PROPFIND", "/dav/calendars/alice/", { auth: basic("alice", token), headers: { Depth: "0" } })).status).toBe(401);
@@ -89,6 +92,7 @@ describe("admin JSON API", () => {
     expect((await api(env, "DELETE", "/users/alice")).status).toBe(409);
     await api(env, "DELETE", "/users/alice/collections/calendar");
     await api(env, "DELETE", "/users/alice/collections/tasks");
+    await api(env, "DELETE", "/users/alice/collections/contacts");
     expect((await api(env, "DELETE", "/users/alice")).status).toBe(204);
     expect((await api(env, "GET", "/users/alice")).status).toBe(404);
   });
@@ -144,5 +148,90 @@ describe("admin page", () => {
     const res = await post(env, "/admin/users", { username: "no spaces" });
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("usernames are");
+  });
+});
+
+describe("admin address books", () => {
+  const BANNER = "Database migration 0002 hasn't been applied. Run <code>npx wrangler d1 migrations apply caldav --remote</code>.";
+  const form = (env: AppEnv, path: string, fields: Record<string, string>) =>
+    call(env, "POST", path, {
+      auth: ADMIN,
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://cal.example.com" },
+      body: new URLSearchParams(fields).toString(),
+    });
+
+  async function dropMigration() {
+    await env.DB.prepare("ALTER TABLE collections DROP COLUMN kind").run();
+    await env.DB.prepare("ALTER TABLE users DROP COLUMN addressbook_provisioned").run();
+    await env.DB.prepare("ALTER TABLE users DROP COLUMN addressbook_home_props").run();
+    resetSchemaForTests();
+    await checkSchema(env.DB);
+  }
+  afterEach(async () => {
+    const cols = async (t: string) =>
+      (await env.DB.prepare(`SELECT name FROM pragma_table_info('${t}')`).all<{ name: string }>()).results.map((r) => r.name);
+    if (!(await cols("collections")).includes("kind")) await env.DB.prepare("ALTER TABLE collections ADD COLUMN kind TEXT NOT NULL DEFAULT 'calendar'").run();
+    const u = await cols("users");
+    if (!u.includes("addressbook_provisioned")) await env.DB.prepare("ALTER TABLE users ADD COLUMN addressbook_provisioned INTEGER NOT NULL DEFAULT 0").run();
+    if (!u.includes("addressbook_home_props")) await env.DB.prepare("ALTER TABLE users ADD COLUMN addressbook_home_props TEXT NOT NULL DEFAULT '{}'").run();
+    resetSchemaForTests();
+    await checkSchema(env.DB);
+  });
+
+  it("creates an address book through the API", async () => {
+    const { env: e, queue } = makeEnv();
+    await api(e, "POST", "/users", { username: "bob" });
+    queue.sent.length = 0;
+    const res = await api(e, "POST", "/users/bob/collections", { slug: "work-contacts", displayname: "Work", kind: "addressbook", components: ["VEVENT"] });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ slug: "work-contacts", kind: "addressbook", components: ["VCARD"], displayname: "Work" });
+    expect(queue.sent.map((ev) => [ev.type, ev.collection, ev.kind])).toEqual([["collection.created", "work-contacts", "addressbook"]]);
+    expect((await api(e, "POST", "/users/bob/collections", { slug: "z", kind: "bogus" })).status).toBe(400);
+  });
+
+  it("lists collections with their kind", async () => {
+    const { env: e } = makeEnv();
+    await api(e, "POST", "/users", { username: "bob" });
+    const view = await (await api(e, "GET", "/users/bob")).json<{ collections: { slug: string; kind: string }[] }>();
+    expect(view.collections.map((c) => [c.slug, c.kind])).toEqual([
+      ["calendar", "calendar"],
+      ["contacts", "addressbook"],
+      ["tasks", "calendar"],
+    ]);
+  });
+
+  it("shows address books in their own list with a create form", async () => {
+    const { env: e } = makeEnv();
+    await api(e, "POST", "/users", { username: "bob" });
+    expect((await form(e, "/admin/users/bob/collections", { slug: "work-contacts", displayname: "Work", kind: "addressbook" })).status).toBe(303);
+    const html = await (await call(e, "GET", "/admin", { auth: ADMIN })).text();
+    expect(html).toContain("<h3>Address books</h3>");
+    expect(html).toContain("<h3>Calendars</h3>");
+    expect(html).toContain('name="kind" value="addressbook"');
+    const books = html.slice(html.indexOf("<h3>Address books</h3>"));
+    expect(books).toContain("https://cal.example.com/dav/addressbooks/bob/work-contacts/");
+    expect(html.slice(0, html.indexOf("<h3>Address books</h3>"))).not.toContain("/dav/addressbooks/bob/work-contacts/");
+    expect(html).not.toContain(BANNER);
+    expect(html).toContain("and a <code>contacts</code> address book");
+  });
+
+  it("schema-off: banner on every page, address-book form hidden, API refuses with 503", async () => {
+    await dropMigration();
+    const { env: e } = makeEnv();
+    await api(e, "POST", "/users", { username: "bob" });
+    const html = await (await call(e, "GET", "/admin", { auth: ADMIN })).text();
+    expect(html).toContain(BANNER);
+    // new users get no contacts book before the migration, so the note must not promise one
+    expect(html).toContain("New users get a <code>calendar</code>");
+    expect(html).not.toContain("contacts</code> address book");
+    expect(html).not.toContain('name="kind" value="addressbook"');
+    const issued = await form(e, "/admin/users/bob/passwords", { label: "Mac" });
+    expect(await issued.text()).toContain(BANNER);
+    const res = await api(e, "POST", "/users/bob/collections", { slug: "c", kind: "addressbook" });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: string }).error).toBe("Database migration 0002 hasn't been applied. Run npx wrangler d1 migrations apply caldav --remote.");
+    expect((await api(e, "POST", "/users/bob/collections", { slug: "cal2" })).status).toBe(201);
+    const view = await (await api(e, "GET", "/users/bob")).json<{ collections: { kind: string }[] }>();
+    expect(view.collections.every((c) => c.kind === "calendar")).toBe(true);
   });
 });

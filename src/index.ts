@@ -4,13 +4,20 @@ import type { AppEnv } from "./env";
 import { HttpError } from "./http/errors";
 import { runScheduled } from "./cron";
 import { handleAdmin } from "./admin/routes";
+import { checkSchema, SchemaProbeError } from "./store/schema";
 
 export async function handle(request: Request, env: AppEnv, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   const waitUntil = (p: Promise<unknown>) => ctx.waitUntil(p.catch((e) => console.error("background task failed", e)));
   try {
+    try {
+      await checkSchema(env.DB);
+    } catch (e) {
+      if (e instanceof SchemaProbeError) throw new HttpError(503, "database unavailable, retry shortly", undefined, { "Retry-After": "5" });
+      throw e;
+    }
     await ensureBootstrapAdmin(env);
     const { pathname } = new URL(request.url);
-    if (pathname === "/.well-known/caldav" || pathname === "/.well-known/caldav/") {
+    if (["/.well-known/caldav", "/.well-known/caldav/", "/.well-known/carddav", "/.well-known/carddav/"].includes(pathname)) {
       return new Response(null, { status: 301, headers: { Location: "/dav/" } });
     }
     if (pathname === "/dav" || pathname.startsWith("/dav/")) return await handleDav(request, env, waitUntil);

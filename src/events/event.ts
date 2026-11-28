@@ -1,3 +1,5 @@
+import type { CollectionKind } from "../store/collections";
+
 /** Message published on the caldav-changes Queue for every write. */
 export interface ChangeEvent {
   v: 1;
@@ -11,6 +13,8 @@ export interface ChangeEvent {
     | "collection.deleted";
   user: string;
   collection: string;
+  /** Omitted until migration 0002 is applied. */
+  kind?: CollectionKind;
   object?: string;
   uid?: string;
   component?: string;

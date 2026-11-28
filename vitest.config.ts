@@ -6,7 +6,7 @@ import { defineConfig } from "vitest/config";
 function readFixtures(dir: string): Record<string, string> {
   return Object.fromEntries(
     readdirSync(dir)
-      .filter((f) => f.endsWith(".ics"))
+      .filter((f) => f.endsWith(".ics") || f.endsWith(".vcf"))
       .map((f) => [f, readFileSync(`${dir}/${f}`).toString("base64")]),
   );
 }

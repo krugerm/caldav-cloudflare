@@ -4,6 +4,7 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 export const NS = {
   DAV: "DAV:",
   CALDAV: "urn:ietf:params:xml:ns:caldav",
+  CARDDAV: "urn:ietf:params:xml:ns:carddav",
   CS: "http://calendarserver.org/ns/",
   APPLE: "http://apple.com/ns/ical/",
 } as const;
@@ -11,6 +12,7 @@ export const NS = {
 const KNOWN_PREFIXES: Record<string, string> = {
   [NS.DAV]: "d",
   [NS.CALDAV]: "c",
+  [NS.CARDDAV]: "card",
   [NS.CS]: "cs",
   [NS.APPLE]: "ical",
 };
@@ -139,6 +141,7 @@ export const el = (ns: string, name: string, children?: XNode[] | string): XNode
 
 export const d = (name: string, children?: XNode[] | string) => el(NS.DAV, name, children);
 export const c = (name: string, children?: XNode[] | string) => el(NS.CALDAV, name, children);
+export const card = (name: string, children?: XNode[] | string) => el(NS.CARDDAV, name, children);
 
 /** Characters XML 1.0 can't carry, not even as character references. */
 export const XML_FORBIDDEN = /[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]/;
@@ -157,17 +160,44 @@ function collectNamespaces(node: XNode, out: Set<string>) {
   node.children?.forEach((ch) => collectNamespaces(ch, out));
 }
 
-/** Serialise a document, declaring every namespace on the root element. */
-export function serialize(root: XNode): string {
+export const XML_DECLARATION = `<?xml version="1.0" encoding="utf-8"?>\n`;
+
+/** Add prefixes for `namespaces` in order: the known ones, else x0, x1, ... after those already in `prefixes`. */
+function assignPrefixes(prefixes: Map<string, string>, namespaces: Iterable<string>) {
+  let n = [...prefixes.values()].filter((p) => /^x\d+$/.test(p)).length;
+  for (const ns of namespaces) if (!prefixes.has(ns)) prefixes.set(ns, KNOWN_PREFIXES[ns] ?? (ns === "" ? "" : `x${n++}`));
+}
+
+/** The prefixes `serialize` gives the namespaces used in `root`, in first-use order. */
+export function namespacePrefixes(root: XNode): Map<string, string> {
   const used = new Set<string>();
   collectNamespaces(root, used);
   const prefixes = new Map<string, string>();
-  let n = 0;
-  for (const ns of used) prefixes.set(ns, KNOWN_PREFIXES[ns] ?? (ns === "" ? "" : `x${n++}`));
-  const decls = [...prefixes]
-    .map(([ns, p]) => (p === "" ? ` xmlns="${escapeXml(ns)}"` : ` xmlns:${p}="${escapeXml(ns)}"`))
-    .join("");
-  return `<?xml version="1.0" encoding="utf-8"?>\n${write(root, prefixes, decls)}`;
+  assignPrefixes(prefixes, used);
+  return prefixes;
+}
+
+export const declarations = (prefixes: Map<string, string>) =>
+  [...prefixes].map(([ns, p]) => (p === "" ? ` xmlns="${escapeXml(ns)}"` : ` xmlns:${p}="${escapeXml(ns)}"`)).join("");
+
+/** Serialise a document, declaring every namespace on the root element. */
+export function serialize(root: XNode): string {
+  const prefixes = namespacePrefixes(root);
+  return `${XML_DECLARATION}${write(root, prefixes, declarations(prefixes))}`;
+}
+
+/**
+ * Serialise an element inside a document whose root declared `prefixes`. A
+ * namespace the root didn't declare is declared on this element.
+ */
+export function writeElement(node: XNode, prefixes: Map<string, string>): string {
+  const used = new Set<string>();
+  collectNamespaces(node, used);
+  const missing = [...used].filter((ns) => !prefixes.has(ns));
+  if (missing.length === 0) return write(node, prefixes);
+  const local = new Map(prefixes);
+  assignPrefixes(local, missing);
+  return write(node, local, declarations(new Map(missing.map((ns) => [ns, local.get(ns)!]))));
 }
 
 function write(node: XNode, prefixes: Map<string, string>, decls = ""): string {
