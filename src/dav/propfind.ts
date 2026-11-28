@@ -7,7 +7,8 @@ import { listObjects } from "../store/objects";
 import type { DavContext, Resource } from "./context";
 import { multistatus, propResponse, propstats } from "./multistatus";
 import { allPropKeys, resourceHref } from "./props";
-import { NS, child, clark, d, type XmlElement } from "./xml";
+import { parsePropfind as pkgParsePropfind, type PropfindRequest } from "@krugerm/dav";
+import { XmlParseError, clark, d, type XmlElement } from "./xml";
 
 /**
  * Depth for PROPFIND. An explicit infinity is refused as RFC 4918 §9.1
@@ -43,21 +44,17 @@ export async function childrenOf(ctx: DavContext, r: Resource): Promise<Resource
   }
 }
 
-type Request_ = { mode: "prop"; keys: string[] } | { mode: "allprop"; include: string[] } | { mode: "propname" };
-
 /** The property keys listed in a <prop> element. */
 export const propKeys = (prop: XmlElement | undefined) => (prop?.children ?? []).map((p) => clark(p.ns, p.name));
 
-function parsePropfind(body: XmlElement | null): Request_ {
-  if (!body) return { mode: "allprop", include: [] };
-  if (body.ns !== NS.DAV || body.name !== "propfind") throw new HttpError(400, "expected DAV:propfind");
-  const modes = ["prop", "propname", "allprop"].filter((m) => child(body, NS.DAV, m));
-  if (modes.length > 1) throw new HttpError(400, "propfind takes one of prop, allprop or propname");
-  const prop = child(body, NS.DAV, "prop");
-  if (prop) return { mode: "prop", keys: propKeys(prop) };
-  if (child(body, NS.DAV, "propname")) return { mode: "propname" };
-  if (child(body, NS.DAV, "allprop")) return { mode: "allprop", include: propKeys(child(body, NS.DAV, "include")) };
-  throw new HttpError(400, "propfind needs prop, allprop or propname");
+/** The package parser, with its XmlParseError answered as the same 400 as before. */
+function parsePropfind(body: XmlElement | null): PropfindRequest {
+  try {
+    return pkgParsePropfind(body);
+  } catch (e) {
+    if (e instanceof XmlParseError) throw new HttpError(400, e.message);
+    throw e;
+  }
 }
 
 export async function propfind(ctx: DavContext, target: Resource): Promise<Response> {
@@ -66,10 +63,10 @@ export async function propfind(ctx: DavContext, target: Resource): Promise<Respo
   const responses = await Promise.all(
     resources.map(async (r) => {
       const h = resourceHref(r);
-      if (req.mode === "propname") {
+      if (req.kind === "propname") {
         return d("response", [d("href", h), ...propstats(allPropKeys(r, true).map((key) => ({ key, value: [] })))]);
       }
-      const keys = req.mode === "prop" ? req.keys : [...new Set([...allPropKeys(r), ...req.include])];
+      const keys = req.kind === "prop" ? req.keys : [...new Set([...allPropKeys(r), ...req.include])];
       return propResponse(ctx, h, r, keys);
     }),
   );

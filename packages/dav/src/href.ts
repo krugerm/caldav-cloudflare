@@ -4,10 +4,13 @@ export class BadHref extends Error {}
 /**
  * Percent-encode a path segment, leaving the characters RFC 3986 allows in a
  * segment (pchar) as they are, so a client that PUT "abc@host.ics" sees the
- * same name back in every href.
+ * same name back in every href. Escapes use uppercase hex; `lowercaseHex`
+ * writes them in lowercase (`%c3%bc`) as stock Nextcloud does.
  */
-export const encodeSegment = (s: string): string =>
-  encodeURIComponent(s).replace(/%(40|3A|2B|21|24|26|27|28|29|2A|2C|3B|3D)/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+export function encodeSegment(s: string, options: { lowercaseHex?: boolean } = {}): string {
+  const encoded = encodeURIComponent(s).replace(/%(40|3A|2B|21|24|26|27|28|29|2A|2C|3B|3D)/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  return options.lowercaseHex ? encoded.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()) : encoded;
+}
 
 /** Percent-decode one path segment; throws `BadHref` on a malformed escape. */
 export function decodeSegment(s: string): string {

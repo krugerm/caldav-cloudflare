@@ -22,7 +22,8 @@ import { commit, type DavContext, type Resource } from "./context";
 import { multistatus, propNode, statusLine } from "./multistatus";
 import { href, isValidName, kindOf, type Address } from "./paths";
 import { WRITABLE, WRITABLE_FOR, isLiveProperty } from "./props";
-import { NS, XML_FORBIDDEN, child, children, clark, d, serializeFragment, type XNode, type XmlElement } from "./xml";
+import { parseProppatch } from "@krugerm/dav";
+import { NS, XML_FORBIDDEN, child, children, clark, d, parseClark, serializeFragment, type XNode, type XmlElement } from "./xml";
 
 const forbidden = (msg: string) => new HttpError(403, msg, pre.dav("need-privileges"));
 
@@ -214,7 +215,11 @@ async function proppatchHome(
 export async function proppatch(ctx: DavContext, target: Resource): Promise<Response> {
   const body = await readXml(ctx.request);
   if (!body || body.ns !== NS.DAV || body.name !== "propertyupdate") throw new HttpError(400, "expected DAV:propertyupdate");
-  const ops = propertyOps(body);
+  // a remove carries no value, so its element is rebuilt empty from the key; applyProps reads only its name
+  const ops = parseProppatch(body).map(({ op, key, ...rest }) => ({
+    op,
+    prop: "value" in rest ? rest.value : { ...parseClark(key), attrs: {}, children: [], text: "" },
+  }));
   if (target.kind === "home" && target.collKind === "addressbook") return proppatchHome(ctx, target, ops);
   if (target.kind !== "collection") {
     // only collections and the address-book home carry settable properties

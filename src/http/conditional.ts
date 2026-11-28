@@ -1,7 +1,6 @@
 // If-Match / If-None-Match evaluation (RFC 9110 §13.1).
 
-const parseList = (h: string) => h.split(",").map((s) => s.trim()).filter(Boolean);
-const opaque = (tag: string) => tag.replace(/^W\//, "");
+import { ifMatch, ifNoneMatch } from "@krugerm/dav";
 
 export interface Preconditions {
   ifMatch: string | null;
@@ -16,18 +15,10 @@ export const preconditionsOf = (request: Request): Preconditions => ({
 export const hasPreconditions = (p: Preconditions) => p.ifMatch !== null || p.ifNoneMatch !== null;
 
 /** If-Match uses strong comparison; a weak tag never matches. */
-export function ifMatchHolds(header: string, current: string | null): boolean {
-  if (current === null) return false;
-  const tags = parseList(header);
-  return tags.includes("*") || tags.some((t) => !t.startsWith("W/") && t === current);
-}
+export const ifMatchHolds = (header: string, current: string | null): boolean => ifMatch(header, current);
 
 /** If-None-Match uses weak comparison. */
-export function ifNoneMatchHolds(header: string, current: string | null): boolean {
-  if (current === null) return true;
-  const tags = parseList(header);
-  return !(tags.includes("*") || tags.some((t) => opaque(t) === opaque(current)));
-}
+export const ifNoneMatchHolds = (header: string, current: string | null): boolean => ifNoneMatch(header, current);
 
 /** True when the request's preconditions allow a state-changing method to proceed. */
 export function writePreconditionsHold(p: Preconditions, currentEtag: string | null): boolean {

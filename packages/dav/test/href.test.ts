@@ -11,6 +11,16 @@ it("encodeSegment round-trips through decodeSegment", () => {
   for (const s of ["a b", "ä", "100%", "a+b"]) expect(decodeSegment(encodeSegment(s))).toBe(s);
 });
 
+it("encodeSegment writes uppercase percent-hex by default", () => {
+  expect(encodeSegment("ü a")).toBe("%C3%BC%20a");
+});
+
+it("encodeSegment with lowercaseHex writes lowercase percent-hex (stock Nextcloud, S-17)", () => {
+  expect(encodeSegment("ü a", { lowercaseHex: true })).toBe("%c3%bc%20a");
+  expect(encodeSegment("a@b+c", { lowercaseHex: true })).toBe("a@b+c");
+  expect(decodeSegment(encodeSegment("100% ü", { lowercaseHex: true }))).toBe("100% ü");
+});
+
 it("decodeSegment throws on malformed percent-encoding", () => {
   expect(() => decodeSegment("%E0%A4%A")).toThrow();
 });
