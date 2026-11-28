@@ -79,15 +79,24 @@ export function parseIf(header: string, base: string): IfList {
   return out;
 }
 
+const trimSlash = (p: string) => (p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p);
+
 /**
  * True when any list holds (OR), a list holding when all its conditions do
  * (AND). Untagged lists apply to `requestPath`. No locks exist, so a state
- * token is never current and `Not <token>` always holds. Etags compare
- * strongly: a weak tag never equals anything.
+ * token is never current and `Not <token>` always holds. If-header etags
+ * compare strongly: a weak tag never equals anything. A list whose resource
+ * tag names another origin (`resource: ""`) never holds, `Not` conditions
+ * included.
+ *
+ * `etagOf` receives decoded paths with a single trailing `/` removed (the
+ * root `/` stays); the caller must map them to its own resources and
+ * normalise anything else, such as case or duplicate slashes.
  */
 export function evaluateIf(list: IfList, requestPath: string, etagOf: (path: string) => string | null): boolean {
   return list.some(({ resource, conditions }) => {
-    const path = resource ?? requestPath;
+    if (resource === "") return false;
+    const path = trimSlash(resource ?? requestPath);
     return conditions.every((c) => {
       let holds = false;
       if (c.etag !== undefined) {
@@ -113,7 +122,7 @@ export function ifMatch(header: string | null, etag: string | null): boolean {
   return tags.includes("*") || tags.some((t) => !t.startsWith("W/") && t === etag);
 }
 
-/** If-None-Match (RFC 9110 §13.1.2), weak comparison; `*` holds only for a missing resource. An absent header holds. */
+/** If-None-Match (RFC 9110 §13.1.2) uses weak comparison (`W/` ignored), unlike If-Match and the If header, which are strong; `*` holds only for a missing resource. An absent header holds. */
 export function ifNoneMatch(header: string | null, etag: string | null): boolean {
   if (header === null || etag === null) return true;
   const tags = tagsOf(header);

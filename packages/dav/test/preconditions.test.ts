@@ -81,6 +81,18 @@ describe("evaluateIf", () => {
     expect(evaluateIf(parse("(Not <urn:uuid:x>)"), "/a", get)).toBe(true);
     expect(evaluateIf(parse('(Not <urn:uuid:x> ["1"])'), "/a", get)).toBe(true);
   });
+  it("strips one trailing slash from tag and request paths, keeping the root", () => {
+    const g = etags({ "/a/folder": '"e"', "/": '"r"' });
+    expect(evaluateIf(parse('<https://h/a/folder/> (["e"])'), "/x", g)).toBe(true);
+    expect(evaluateIf(parse('(["e"])'), "/a/folder/", g)).toBe(true);
+    expect(evaluateIf(parse('</> (["r"])'), "/x", g)).toBe(true);
+  });
+  it("a list tagged with a foreign origin never holds, even with Not", () => {
+    expect(evaluateIf(parse('<https://elsewhere/x> (["a"])'), "/a", get)).toBe(false);
+    expect(evaluateIf(parse('<https://elsewhere/x> (Not ["a"])'), "/a", get)).toBe(false);
+    expect(evaluateIf(parse("<https://elsewhere/x> (Not <urn:t>)"), "/a", get)).toBe(false);
+    expect(evaluateIf(parse('<https://elsewhere/x> (Not ["a"]) <https://h/a> (["1"])'), "/q", get)).toBe(true);
+  });
   it("weak etags never equal strong ones", () => {
     expect(evaluateIf(parse('([W/"1"])'), "/a", get)).toBe(false);
     expect(evaluateIf(parse('(["1"])'), "/w", etags({ "/w": 'W/"1"' }))).toBe(false);
